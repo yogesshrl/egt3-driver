@@ -1,0 +1,27 @@
+# Push a tag such as v0.1.0 and GitHub tests that exact code, builds the zip and publishes it.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install lupa==2.9
+      - run: python test/run.py
+      - run: python build.py
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip="dist/EGT3_Driver_${GITHUB_REF_NAME}.zip"
+          test -f "$zip"   # the tag and manifest.ini must have the same version
+          sha256sum "$zip"
+          gh release create "$GITHUB_REF_NAME" "$zip" --title "eGT3 Driver $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
