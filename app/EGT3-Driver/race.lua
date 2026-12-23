@@ -2,6 +2,18 @@
 local LAPS = require('laps')
 local M = {}
 
+--- Laps done, without the hiccup at the line: the lap counter and the position never change in the same frame.
+--- o: what we know of this car, from the last call.
+function M.steady(o, spl, lap, far)
+  if o.rawLap then
+    if lap ~= o.rawLap then o.fix = lap > o.rawLap and spl > 0.9 and -1 or 0
+    elseif o.spl > 0.9 and spl < 0.1 then o.fix = o.fix == -1 and 0 or far and 1 or 0
+    elseif o.fix == 1 and spl > 0.2 then o.fix = 0 end
+  end
+  o.rawLap, o.fix = lap, o.fix or 0
+  return lap + o.fix
+end
+
 --- Seconds to drive from p0 forward to p1. Uses the speed profile of a real lap, so gaps are right in slow corners too.
 function M.time(trace, lapMs, p0, p1)
   if not trace then return ((p1 - p0) % 1) * lapMs / 1000 end

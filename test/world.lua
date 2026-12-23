@@ -110,7 +110,7 @@ function M.new(opt)
   function MP:pause() return self end
 
   ac = strict('ac', { getSim = function() return w.sim end, getCar = function(i) return w.cars[i] and w.cars[i].state end, log = function(s) w.logs[#w.logs + 1] = s end,
-    storage = function(t) for k, v in pairs(opt.cfg or {}) do t[k] = v end w.cfg = t return t end, getSession = function() return session end,
+    storage = function(t, prefix) if prefix then return t end for k, v in pairs(opt.cfg or {}) do t[k] = v end w.cfg = t return t end, getSession = function() return session end,
     getUI = function() return { windowSize = w.screen, appsHidden = w.hidden or false } end, getDriverName = function(i) return NAMES[i + 1] end, getCarID = function() return 'demo_gt3' end,
     getTrackFullID = function() return 'demo-ring' end, getFolder = function(id) return id == 1024 and '/app' or '/state' end, hasTrackSpline = function() return opt.noSpline ~= true end,
     trackProgressToWorldCoordinate = function(p) return (at(p)) end, onSessionStart = function(f) callbacks.session = f end,
@@ -187,15 +187,16 @@ function M.new(opt)
           local ms = math.floor((c.t - over) * 1000)
           if lap0 >= 0 then
             c.splits[#sim.lapSplits] = math.floor((c.t - over - c.secAt) * 1000)
-            s.lastSplits, s.previousLapTimeMs, s.lapCount = list0(c.splits), ms, s.lapCount + 1
-            c.judge = sim.time + 200                       -- like the game: "does it count" follows a little later
+            c.late = { at = sim.time + (opt.late or 0), splits = list0(c.splits), ms = ms }
+            c.judge = sim.time + (opt.late or 0) + 200                       -- like the game: "does it count" follows a little later
             c.was = s.isLapValid
             if s.isLapValid and (s.bestLapTimeMs == 0 or ms < s.bestLapTimeMs) then s.bestLapTimeMs = ms end
           end
           c.t, c.secAt, c.sec, c.splits = over, 0, 0, {}
           s.currentSplits, s.isLapValid = list0({}), true
-          if c.onLap then c.onLap(c, s.lapCount) end
+          
         end
+        if c.late and sim.time >= c.late.at then s.lastSplits, s.previousLapTimeMs, s.lapCount, c.late = c.late.splits, c.late.ms, s.lapCount + 1, nil end
         if c.judge and sim.time >= c.judge then s.isLastLapValid = c.was; c.judge = nil end
         s.fuel = math.max(0, s.fuel - c.used * c.v / 3.6 * dt / L * (sim.fuelConsumptionRate > 0 and 1 or 0))
         local k = math.min(1, dt / 25)
@@ -209,7 +210,7 @@ function M.new(opt)
         end
       elseif c.frozen then c.v = 0 end
       s.speedKmh = c.v
-      s.splinePosition, s.lapTimeMs = c.d / L % 1, math.floor(c.t * 1000)
+      s.splinePosition, s.lapTimeMs = (c.d / L + (opt.offset or 0)) % 1, math.floor(c.t * 1000)
       local look
       s.position, look = at(c.d / L, c.side)
       s.look = c.angle and vec3(look.x * math.cos(c.angle) - look.z * math.sin(c.angle), 0, look.x * math.sin(c.angle) + look.z * math.cos(c.angle)) or look

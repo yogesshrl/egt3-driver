@@ -1,5 +1,5 @@
 -- eGT3 Driver. Reads the game, builds V (what is going on now) and draws the widgets the driver switched on.
-local VERSION = '0.1.0'
+local VERSION = '0.1.1'
 local LAPS, FUEL, RACE = require('laps'), require('fuel'), require('race')
 local SPOTTER, ENGINEER, LAYOUT = require('spotter'), require('engineer'), require('layout')
 local G, F, VOICE, W = require('draw'), require('format'), require('voice'), require('widgets')
@@ -70,6 +70,11 @@ local function buildTrack()
   return t
 end
 
+-- Where the timing line is on the game's track spline. Usually 0, but on some tracks it's a few percent away. Learned at the
+-- first crossing and remembered. From here on, 0 is always the timing line.
+local line = ac.storage({ at = 0 }, ac.getTrackFullID('-') .. '_line_')
+local function lapPos(p) return (p - line.at) % 1 end
+
 -- ---------------------------------------------------------------- state
 
 local V = {
@@ -88,10 +93,12 @@ local driven = {}                 -- cars that are properly on their way, not wa
 local messages = {}
 local names = {}
 local acc = { slow = 0, trace = 0, names = 99 }
+local lapBase, lastTimer = 0, 0
 local pitIn, look0, speed0 = nil, nil, 0
 local sessionIndex = -1
 
 local function resetSession()
+  lapBase, lastTimer = me.lapCount, 0
   recorder:reset(); fuel = FUEL.new(); spotter:reset(); engineer:reset()
   laps.session, laps.last, V.lapList, V.sectors, V.sessionBest, V.coach, V.possible = nil, nil, {}, {}, nil, nil, nil
   bestSectors, bestLapSectors, lapFuel, lapPit, lapRefuel, pending, driven, messages = {}, nil, nil, false, false, nil, {}, {}
@@ -149,7 +156,7 @@ local PENALTY = { [ac.PenaltyType.MandatoryPits] = 'Penalty: go to the pits', [a
   [ac.PenaltyType.BlackFlag] = 'Black flag: you are out', [ac.PenaltyType.TeleportToPits] = 'Penalty: held in the pits' }
 
 local function cornerName(i, p)
-  local ok, s = pcall(ac.getTrackSectorName, p)
+  local ok, s = pcall(ac.getTrackSectorName, (p + line.at) % 1)
   return ok and s and s ~= '' and s or 'Corner ' .. i
 end
 
@@ -176,6 +183,7 @@ local function finishLap(done)
 
   local trace = done.trace
   if not trace then return end
+  LAPS.retime(trace, done.ms)
   if V.ref and #corners > 0 then
     local rows = {}
     for _, r in ipairs(LAPS.coach(trace, V.ref, corners, trackLength)) do
@@ -233,9 +241,11 @@ local function readCars()
       local o = V.cars[i + 1] or { i = i }
       V.cars[i + 1] = o
       o.on = c.isConnected and c.isActive ~= false
-      o.spl, o.lap, o.pos, o.best, o.last = math.max(0, math.min(1, c.splinePosition)), c.lapCount, c.racePosition, c.bestLapTimeMs, c.previousLapTimeMs
+      local spl = lapPos(c.splinePosition)
+      if spl > 0.05 and spl < 0.5 then driven[i] = true end
+      o.lap = RACE.steady(o, spl, c.lapCount, driven[i])
+      o.spl, o.pos, o.best, o.last = spl, c.racePosition, c.bestLapTimeMs, c.previousLapTimeMs
       o.pit, o.speed, o.x, o.z, o.name = c.isInPitlane, c.speedKmh, c.position.x, c.position.z, names[i] or ''
-      if o.spl > 0.05 and o.spl < 0.5 then driven[i] = true end
       o.far = driven[i] or false
       o.slow = V.race and sim.isSessionStarted and V.started and c.speedKmh < 40 and not c.isInPitlane and i ~= 0
     end
@@ -282,21 +292,29 @@ local function readLap()
   if lastFuel and me.fuel > lastFuel + 0.05 then lapRefuel = true end
   lastFuel = me.fuel
   lapFuel = lapFuel or me.fuel
-  local before = #me.lastSplits
-  local done = recorder:add(math.max(0, math.min(1, me.splinePosition)), me.lapTimeMs, me.speedKmh, me.gas, me.brake, me.previousLapTimeMs)
-  if done then
-    -- the game decides whether the lap counts a moment after the line, so look at it again shortly
-    if me.previousLapTimeMs > 0 and me.lapCount > (V.lapCount or 0) then
-      done.at, done.n, done.pit, done.refuel, done.used = V.clock + 0.4, me.lapCount, lapPit, lapRefuel, lapFuel - me.fuel
-      done.splitCount = before
-      pending = done
+  if lastTimer > 20000 and me.lapTimeMs < 1000 and not pitting and me.speedKmh > 30 then
+    local off = (me.splinePosition - line.at + 0.5) % 1 - 0.5
+    if math.abs(off) > 0.004 and math.abs(off) < 0.15 then
+      line.at = me.splinePosition
+      recorder:reset()            -- this lap was measured from the wrong place
     end
+  end
+  lastTimer = me.lapTimeMs
+  local pos = lapPos(me.splinePosition)
+  local done = recorder:add(pos, me.lapTimeMs, me.speedKmh, me.gas, me.brake)
+  if done then
+    done.at, done.pit, done.refuel, done.used = V.clock, lapPit, lapRefuel, lapFuel - me.fuel
+    pending = done
     lapFuel, lapPit, lapRefuel = me.fuel, pitting, false
   end
-  V.lapCount = me.lapCount
-  if pending and V.clock >= pending.at then
+  -- the lap counter, the lap time and "does it count" all follow a moment after the line, so wait for them
+  if me.lapCount < lapBase then lapBase = me.lapCount end
+  if pending and me.lapCount > lapBase and not pending.counted then pending.counted = V.clock end
+  if pending and not pending.counted and V.clock - pending.at > 2 then pending = nil end   -- not a lap: back to the pits
+  if pending and pending.counted and V.clock - pending.counted >= 0.4 then
     local p = pending
-    pending = nil
+    pending, lapBase = nil, me.lapCount
+    p.n = me.lapCount
     p.ms = me.previousLapTimeMs > 0 and me.previousLapTimeMs or p.ms
     p.splits = splitsOf(me.lastSplits)
     finishLap(p)
@@ -305,7 +323,7 @@ local function readLap()
   local cur = recorder.cur
   V.delta, V.predicted = nil, nil
   if V.ref and not cur.broken and cur.first and cur.first <= 0.015 and not pitting and me.lapTimeMs > 300 then
-    V.delta = LAPS.delta(V.ref, me.splinePosition, me.lapTimeMs)
+    V.delta = LAPS.delta(V.ref, pos, me.lapTimeMs)
     if math.abs(V.delta) > 60 then V.delta = nil else V.predicted = V.ref.ms + V.delta * 1000 end
   end
   V.lapValid = not me.physicsAvailable or me.isLapValid
@@ -321,13 +339,13 @@ end
 local function readPit(dt)
   if not me.isInPitlane or not me.physicsAvailable then
     if pitIn and pitIn.moved and V.race and V.ref and pitIn.lane > 5 then      -- learn what a stop here costs
-      local loss = pitIn.lane - RACE.time(V.ref, V.ref.ms, pitIn.spl, me.splinePosition)
+      local loss = pitIn.lane - RACE.time(V.ref, V.ref.ms, pitIn.spl, lapPos(me.splinePosition))
       if loss > 5 and loss < 180 then cfg.pitLoss = math.floor(loss * 10 + 0.5) / 10 end
     end
     pitIn, V.pit = nil, nil
     return
   end
-  if not pitIn then pitIn = { lane = 0, still = 0, spl = me.splinePosition, moved = me.speedKmh > 20 } end
+  if not pitIn then pitIn = { lane = 0, still = 0, spl = lapPos(me.splinePosition), moved = me.speedKmh > 20 } end
   pitIn.lane = pitIn.lane + dt
   if me.speedKmh < 1 then pitIn.still = pitIn.still + dt end
   if pitIn.moved then

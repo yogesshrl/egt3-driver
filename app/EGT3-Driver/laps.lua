@@ -84,6 +84,16 @@ function Recorder:finish(prev, last)
   return { ms = ms, complete = complete, trace = complete and { n = n, ms = ms, t = cur.t, v = cur.v, g = cur.g, b = cur.b } or nil }
 end
 
+--- Sets the official lap time, which the game may give a moment after the line.
+function M.retime(trace, ms)
+  trace.ms = ms
+  trace.t[trace.n] = ms
+  for k = trace.n - 1, 0, -1 do
+    if trace.t[k] <= ms then break end
+    trace.t[k] = ms
+  end
+end
+
 -- ---------------------------------------------------------------- reading a trace
 
 --- Value of a channel at p, 0..1 along the lap.

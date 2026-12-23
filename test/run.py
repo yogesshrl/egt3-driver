@@ -1,4 +1,4 @@
-"""Runs the tests on LuaJIT, the Lua that CSP uses:  pip install lupa  then  python test/run.py [logic|app|failures] ..."""
+"""Runs the tests on LuaJIT, the Lua that CSP uses:  pip install lupa  then  python test/run.py [logic|app|failures|untidy] ..."""
 import json, os, sys, time
 import lupa.luajit21 as lupa
 
@@ -32,7 +32,7 @@ if __name__ == '__main__':
     out = None
     if '--out' in args:
         k = args.index('--out'); out = args[k + 1].replace('\\', '/'); del args[k:k + 2]
-    for name in args or ['logic', 'app', 'failures']:
+    for name in args or ['logic', 'app', 'failures', 'untidy']:
         t = time.time()
         n, bad = runtime(out).execute(f"return dofile('{HERE}/{name}.lua')")
         print(f'{name}: {n} checks, {bad} failed, {time.time() - t:.1f} s')

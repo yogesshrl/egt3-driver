@@ -1,4 +1,4 @@
-# Push a tag such as v0.1.0 and GitHub tests that exact code, builds the zip and publishes it.
+# Push a tag such as v0.1.1 and GitHub tests that exact code, builds the zip and publishes it.
 name: Release
 on:
   push:
