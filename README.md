@@ -9,6 +9,8 @@ that tells you where you lost time. The game draws all of it itself. No browser,
 We built it for **eGT3, the Indian National Racing Championship** 🇮🇳. It's free, and the code is open. Streaming a race
 instead? Use [eGT3 Broadcast](https://github.com/yogesshrl/egt3-broadcast).
 
+> **Beta.** So far tested only in a simulated race. Try it in practice before you race with it, and tell us what breaks.
+
 ## Install
 
 **You need:** Assetto Corsa on PC, [Content Manager](https://acstuff.club/app/) and
